@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -51,6 +51,25 @@ export function SceneEditorModal({
   const [mode, setMode] = useState<'write' | 'read'>(betaMode ? 'read' : 'write');
   const [sideSheet, setSideSheet] = useState<'details' | 'comments' | null>(null);
   const [newComment, setNewComment] = useState('');
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const resizeTextarea = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 32}px`;
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'write' || betaMode) return;
+    resizeTextarea();
+    const id = requestAnimationFrame(resizeTextarea);
+    window.addEventListener('resize', resizeTextarea);
+    return () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener('resize', resizeTextarea);
+    };
+  }, [mode, betaMode, scene.id, scene.content, editorFontSize, resizeTextarea]);
 
   const sortedScenes = [...project.scenes].sort((a, b) => a.order - b.order);
   const currentIdx = sortedScenes.findIndex((s) => s.id === scene.id);
@@ -176,14 +195,12 @@ export function SceneEditorModal({
 
           {mode === 'write' && !betaMode ? (
             <textarea
+              ref={textareaRef}
               className="editor-textarea"
               style={{ fontSize: editorFontSize, overflow: 'hidden' }}
-              rows={Math.max(18, scene.content.split('\n').length + 4)}
               value={scene.content}
               placeholder={t.placeholder}
               onChange={(e) => {
-                e.currentTarget.style.height = 'auto';
-                e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
                 onUpdateScene(
                   {
                     ...scene,
