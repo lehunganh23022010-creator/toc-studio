@@ -35,11 +35,14 @@ const PROJECTS_KEY = 'toc_studio_projects_v2';
 const ACTIVE_ID_KEY = 'toc_studio_active_project_v1';
 const SETTINGS_KEY = 'toc_studio_settings_v1';
 
+const DEFAULT_GOOGLE_CLIENT_ID =
+  '465436887142-d6v3jd98r4ga3pnu7ugpb3vdpogbuedq.apps.googleusercontent.com';
+
 const DEFAULT_SETTINGS: AppSettings = {
   language: 'vi',
   theme: 'light',
   editorFontSize: 17,
-  googleClientId: '',
+  googleClientId: DEFAULT_GOOGLE_CLIENT_ID,
   readerModeDefault: false,
   authorName: 'hung anh le',
 };
@@ -61,7 +64,12 @@ function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      googleClientId: parsed.googleClientId?.trim() || DEFAULT_GOOGLE_CLIENT_ID,
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }

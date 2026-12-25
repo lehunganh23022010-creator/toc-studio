@@ -89,6 +89,32 @@ function loadGisScript(): Promise<void> {
   });
 }
 
+interface DocsApiTab {
+  tabProperties?: { tabId?: string; title?: string };
+  childTabs?: DocsApiTab[];
+  documentTab?: {
+    body?: {
+      content?: Array<{
+        endIndex?: number;
+        paragraph?: {
+          elements?: Array<{ textRun?: { content?: string } }>;
+        };
+      }>;
+    };
+  };
+}
+
+function flattenTabs(tabs: DocsApiTab[]): DocsApiTab[] {
+  const result: DocsApiTab[] = [];
+  for (const t of tabs) {
+    result.push(t);
+    if (t.childTabs?.length) {
+      result.push(...flattenTabs(t.childTabs));
+    }
+  }
+  return result;
+}
+
 /**
  * Pulls live tab text from Google Docs API v1 when authenticated.
  */
@@ -106,23 +132,10 @@ export async function pullFromGoogleDocs(
   if (!res.ok) {
     throw new Error(`HTTP_${res.status}`);
   }
-  const doc = (await res.json()) as {
-    tabs?: Array<{
-      tabProperties?: { tabId?: string; title?: string };
-      documentTab?: {
-        body?: {
-          content?: Array<{
-            paragraph?: {
-              elements?: Array<{ textRun?: { content?: string } }>;
-            };
-          }>;
-        };
-      };
-    }>;
-  };
+  const doc = (await res.json()) as { tabs?: DocsApiTab[] };
 
   const now = new Date().toISOString();
-  const tabs = doc.tabs ?? [];
+  const tabs = flattenTabs(doc.tabs ?? []);
   if (tabs.length === 0) {
     return { ...project, lastSyncedAt: now, updatedAt: now };
   }
@@ -175,16 +188,12 @@ export async function pushToGoogleDocs(
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   if (!res.ok) throw new Error(`HTTP_${res.status}`);
-  const doc = (await res.json()) as {
-    tabs?: Array<{
-      tabProperties?: { tabId?: string };
-      documentTab?: { body?: { content?: Array<{ endIndex?: number }> } };
-    }>;
-  };
+  const doc = (await res.json()) as { tabs?: DocsApiTab[] };
+  const flatTabs = flattenTabs(doc.tabs ?? []);
 
   const requests: Array<Record<string, unknown>> = [];
   for (const scene of dirtyScenes) {
-    const tab = (doc.tabs ?? []).find((t) => t.tabProperties?.tabId === scene.tabId);
+    const tab = flatTabs.find((t) => t.tabProperties?.tabId === scene.tabId);
     if (!tab) continue;
     const contentArr = tab.documentTab?.body?.content ?? [];
     const lastEnd = contentArr[contentArr.length - 1]?.endIndex ?? 1;
