@@ -19,6 +19,7 @@ import {
   downloadFile,
   exportProjectMarkdown,
   getSavedGoogleToken,
+  GoogleSyncError,
   pullFromGoogleDocs,
   pushToGoogleDocs,
 } from '../services/googleDocsSync';
@@ -32,6 +33,39 @@ interface SyncModalProps {
   onImportProject: (imported: BookProject) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
+}
+
+function formatSyncError(err: unknown, lang: Language): string {
+  const code = err instanceof GoogleSyncError ? err.code : err instanceof Error ? err.message : '';
+  const vi = lang === 'vi';
+  switch (code) {
+    case 'TOKEN_EXPIRED':
+      return vi
+        ? 'Phiên đăng nhập Google đã hết hạn. Vui lòng bấm “Kết nối Google OAuth” lại.'
+        : 'Google session expired. Please reconnect Google OAuth.';
+    case 'FORBIDDEN':
+      return vi
+        ? 'Không đủ quyền truy cập Google Doc (403). Hãy kiểm tra đã Enable Google Docs API & Drive API, thêm email vào Test users, và tài khoản có quyền sửa Doc.'
+        : 'Access denied (403). Ensure Docs & Drive APIs are enabled, your email is in Test users, and you have edit access to the Doc.';
+    case 'DOC_NOT_FOUND':
+    case 'NO_DOC_ID':
+      return vi
+        ? 'Không tìm thấy Google Doc (404). Hãy kiểm tra lại đường dẫn/ID của tài liệu.'
+        : 'Google Doc not found (404). Please verify the document ID.';
+    case 'popup_closed':
+      return vi ? 'Bạn đã đóng cửa sổ đăng nhập Google.' : 'Google sign-in popup was closed.';
+    case 'popup_failed_to_open':
+      return vi
+        ? 'Trình duyệt đã chặn cửa sổ bật lên (popup). Hãy cho phép popup cho trang này rồi thử lại.'
+        : 'Browser blocked the sign-in popup. Allow popups for this site and try again.';
+    case 'FAILED_TO_LOAD_GIS':
+    case 'GIS_UNAVAILABLE':
+      return vi
+        ? 'Không tải được dịch vụ đăng nhập Google (kiểm tra kết nối mạng hoặc trình chặn quảng cáo).'
+        : 'Could not load Google Sign-In script (check your connection or ad blocker).';
+    default:
+      return err instanceof Error ? err.message : vi ? 'Lỗi đồng bộ Google Docs.' : 'Google Docs sync error.';
+  }
 }
 
 export function SyncModal({
@@ -49,12 +83,24 @@ export function SyncModal({
   const [token, setToken] = useState(() => getSavedGoogleToken());
   const [busy, setBusy] = useState(false);
   const [statusError, setStatusError] = useState('');
+  const [statusInfo, setStatusInfo] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const dirtyCount = project.scenes.filter((s) => s.dirty).length;
+  const pushableCount = project.scenes.filter((s) => s.dirty && s.tabId).length;
+  const vi = lang === 'vi';
+
+  const handleSyncError = (err: unknown) => {
+    if (err instanceof GoogleSyncError && err.code === 'TOKEN_EXPIRED') {
+      clearGoogleToken();
+      setToken(null);
+    }
+    setStatusError(formatSyncError(err, lang));
+  };
 
   const handleConnect = async () => {
     setStatusError('');
+    setStatusInfo('');
     if (!clientIdInput.trim()) {
       setStatusError(t.oauthDemoNote);
       return;
@@ -66,7 +112,7 @@ export function SyncModal({
       setToken(tok);
       onToast(t.statusConnected);
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'OAuth error');
+      handleSyncError(err);
     } finally {
       setBusy(false);
     }
@@ -76,12 +122,31 @@ export function SyncModal({
     if (!token) return;
     setBusy(true);
     setStatusError('');
+    setStatusInfo('');
     try {
-      const updated = await pullFromGoogleDocs(project, token.accessToken);
-      onUpdateProject(updated);
-      onToast(t.syncSimulatedOk);
+      const result = await pullFromGoogleDocs(project, token.accessToken);
+      onUpdateProject(result.project);
+      const parts: string[] = [];
+      parts.push(
+        vi
+          ? `Cập nhật ${result.updatedCount} thẻ`
+          : `Updated ${result.updatedCount} tabs`
+      );
+      if (result.addedCount > 0) {
+        parts.push(vi ? `thêm ${result.addedCount} thẻ mới` : `added ${result.addedCount} new`);
+      }
+      if (result.skippedDirtyCount > 0) {
+        parts.push(
+          vi
+            ? `giữ nguyên ${result.skippedDirtyCount} thẻ đang sửa trên máy`
+            : `kept ${result.skippedDirtyCount} local edits`
+        );
+      }
+      const msg = parts.join(' · ');
+      setStatusInfo(msg);
+      onToast(msg);
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'Pull failed');
+      handleSyncError(err);
     } finally {
       setBusy(false);
     }
@@ -91,12 +156,22 @@ export function SyncModal({
     if (!token) return;
     setBusy(true);
     setStatusError('');
+    setStatusInfo('');
     try {
-      const { project: updated, pushedCount } = await pushToGoogleDocs(project, token.accessToken);
-      onUpdateProject(updated);
-      onToast(`${t.syncSimulatedOk} (${pushedCount})`);
+      const result = await pushToGoogleDocs(project, token.accessToken);
+      onUpdateProject(result.project);
+      const msg =
+        result.skippedNoTabCount > 0
+          ? vi
+            ? `Đã đẩy ${result.pushedCount} thẻ · Bỏ qua ${result.skippedNoTabCount} cảnh mới chưa gắn tab Google Doc`
+            : `Pushed ${result.pushedCount} tabs · Skipped ${result.skippedNoTabCount} unlinked local scenes`
+          : vi
+            ? `Đã đẩy ${result.pushedCount} thẻ lên Google Docs!`
+            : `Pushed ${result.pushedCount} tabs to Google Docs!`;
+      setStatusInfo(msg);
+      onToast(msg);
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'Push failed');
+      handleSyncError(err);
     } finally {
       setBusy(false);
     }
@@ -123,13 +198,13 @@ export function SyncModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={t.title} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-header">
           <div>
             <h3 className="sheet-title">{t.title}</h3>
             <p className="text-xs muted" style={{ margin: '2px 0 0' }}>{t.subtitle}</p>
           </div>
-          <button className="icon-btn" onClick={onClose}>
+          <button className="icon-btn" onClick={onClose} aria-label={lang === 'vi' ? 'Đóng' : 'Close'}>
             <X size={18} />
           </button>
         </div>
@@ -169,6 +244,21 @@ export function SyncModal({
             </div>
           )}
 
+          {statusInfo && !statusError && (
+            <div
+              className="text-xs"
+              style={{
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'var(--status-done-bg)',
+                color: 'var(--status-done)',
+                lineHeight: 1.45,
+              }}
+            >
+              {statusInfo}
+            </div>
+          )}
+
           {/* OAuth Controls */}
           {token ? (
             <div className="stack-sm">
@@ -176,8 +266,12 @@ export function SyncModal({
                 <button className="btn btn-secondary" disabled={busy} onClick={handlePull}>
                   <ArrowDownToLine size={15} /> {t.pullBtn}
                 </button>
-                <button className="btn btn-primary" disabled={busy} onClick={handlePush}>
-                  <ArrowUpFromLine size={15} /> {t.pushBtn} ({dirtyCount})
+                <button
+                  className="btn btn-primary"
+                  disabled={busy || pushableCount === 0}
+                  onClick={handlePush}
+                >
+                  <ArrowUpFromLine size={15} /> {t.pushBtn} ({pushableCount})
                 </button>
               </div>
               <button
@@ -185,6 +279,7 @@ export function SyncModal({
                 onClick={() => {
                   clearGoogleToken();
                   setToken(null);
+                  setStatusInfo('');
                 }}
               >
                 {t.disconnect}
@@ -205,7 +300,7 @@ export function SyncModal({
                 </p>
               </div>
               <button className="btn btn-primary btn-block" disabled={busy} onClick={handleConnect}>
-                <Cloud size={15} /> {t.connectBtn}
+                <Cloud size={15} /> {busy ? (vi ? 'Đang mở Google...' : 'Opening Google...') : t.connectBtn}
               </button>
             </div>
           )}

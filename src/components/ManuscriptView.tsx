@@ -85,7 +85,7 @@ export function ManuscriptView({
         <div className="scene-card-top">
           <div style={{ minWidth: 0 }}>
             <h3 className="scene-card-title">
-              {sc.nestingLevel && sc.nestingLevel > 0 && (
+              {(sc.nestingLevel ?? 0) > 0 && (
                 <span style={{ color: 'var(--text-muted)', marginRight: 5 }}>↳</span>
               )}
               {sc.dirty && (
